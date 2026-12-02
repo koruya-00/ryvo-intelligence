@@ -27,6 +27,7 @@ h1 {{ font-size:1.9rem; }}
 .card .label {{ color:{MUTED}; font-size:0.78rem; letter-spacing:0.04em; }}
 .card .value {{ color:{TEXT}; font-size:1.7rem; font-weight:700; line-height:1.25; }}
 .card .value.accent {{ color:{ACCENT}; }}
+.card .value.small {{ font-size:1.15rem; line-height:1.5; padding:0.25rem 0; }}
 .card .sub {{ color:{MUTED}; font-size:0.78rem; margin-top:0.15rem; }}
 .note {{ border-left:3px solid {ACCENT}; background:{SURFACE}; padding:0.6rem 0.9rem; color:{MUTED};
         font-size:0.85rem; border-radius:0 4px 4px 0; margin:0.4rem 0 1rem; }}
@@ -37,6 +38,8 @@ button[data-baseweb="tab"] {{ background:transparent; }}
 div.stButton > button, div[data-testid="stFormSubmitButton"] > button {{
     background:{ACCENT}; color:#111111; border:0; font-weight:700; border-radius:4px; }}
 div.stButton > button:hover, div[data-testid="stFormSubmitButton"] > button:hover {{ background:#D8FF6E; color:#111111; }}
+div[data-testid="stDownloadButton"] > button {{ background:transparent; color:{ACCENT}; border:1px solid {ACCENT}; border-radius:4px; font-weight:600; }}
+div[data-testid="stDownloadButton"] > button:hover {{ background:{SURFACE}; color:#D8FF6E; border-color:#D8FF6E; }}
 div[data-testid="stDataFrame"] {{ border:1px solid {BORDER}; border-radius:6px; }}
 section[data-testid="stSidebar"] label[data-baseweb="radio"] {{ padding:0.35rem 0; }}
 </style>
@@ -53,7 +56,7 @@ def page_header(title: str, sub: str) -> None:
 
 def card(label: str, value: str, sub: str = "", accent: bool = False) -> None:
     st.markdown(f"<div class='card'><div class='label'>{label}</div>"
-                f"<div class='value{' accent' if accent else ''}'>{value}</div>"
+                f"<div class='value{' accent' if accent else ''}{' small' if len(value) > 12 else ''}'>{value}</div>"
                 f"<div class='sub'>{sub}</div></div>", unsafe_allow_html=True)
 
 

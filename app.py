@@ -17,6 +17,6 @@ with st.sidebar:
                 "<div class='tagline'>영화 IP 사업 의사결정 지원</div>", unsafe_allow_html=True)
     page = st.radio("MENU", list(PAGES), key="nav", label_visibility="collapsed")
     st.markdown("<div class='tagline' style='margin-top:2rem'>데이터: KOBIS Open API<br>"
-                "분석 범위: 2023-01 ~ 2026-01 일별 TOP10 진입작</div>", unsafe_allow_html=True)
+                "분석 범위: 2023-01 ~ 2026-01<br>일별 TOP10 진입작</div>", unsafe_allow_html=True)
 
 PAGES[page].render()

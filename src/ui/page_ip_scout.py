@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.modules import ip_scout as ip
-from src.ui import style
+from src.ui import reports, style
 from src.ui.data import REQUIRED, get_daily, get_distributors, get_summary, kobis_info, pw, kobis_lookup
 
 
@@ -80,6 +80,7 @@ def movie_tab() -> None:
         d = pr["1→7일차 감소율"]
         st.caption(f"1→7일차 감소율: {d if not isinstance(d, float) else f'{d:.3f}'}  (음수면 7일차가 1일차보다 많음 — 주말 효과 등)")
         st.caption(pr["관측"])
+    reports.download("현재 분석 리포트 (Markdown)", reports.movie_report(p, wk, pr["1→7일차 감소율"]), f"ryvo_ip_{row.movieCd}.md", "dl_ip_movie")
 
 
 def not_in_scope(name: str) -> None:
@@ -251,6 +252,7 @@ def expand_tab() -> None:
             else:
                 st.caption("근거: " + v["근거"])
     st.caption(r["주의"])
+    reports.download("현재 평가 리포트 (Markdown)", reports.expand_report(movie_info["영화명"], r), "ryvo_ip_expand.md", "dl_ip_expand")
 
 
 # ---------------------------------------------------------------- 배급사 분석
@@ -300,3 +302,8 @@ def distributor_tab() -> None:
     st.caption("PLAY: 액션·범죄·스릴러·SF·미스터리·공포·어드벤처·판타지·전쟁 / SHOP: 애니메이션·가족·판타지·어드벤처·사극 / "
                "EXPLORE: 드라마·코미디·멜로·다큐·뮤지컬 (일부 장르는 중복 집계)")
     style.note("위 방향은 장르 구성에 따른 <b>참고용 규칙 결과</b>이며 실제 통계가 아닙니다. 배급사의 협업 의사나 IP 권리 보유 여부는 알 수 없습니다.", warn=True)
+    d1, d2, _ = st.columns([1, 1, 2])
+    with d1:
+        reports.download("현재 분석 리포트 (Markdown)", reports.distributor_report(name, r, lst), "ryvo_distributor.md", "dl_dist_md")
+    with d2:
+        reports.download("배급 작품 목록 (CSV)", lst.to_csv(index=False), "ryvo_distributor_films.csv", "dl_dist_csv", csv=True)

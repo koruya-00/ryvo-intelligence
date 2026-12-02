@@ -9,7 +9,7 @@ import streamlit as st
 
 from src.modules import strategy_lab as sl
 from src.preprocessing.features import calc_decay_rate
-from src.ui import style
+from src.ui import reports, style
 from src.ui.data import REQUIRED, get_daily, get_genres, get_summary, pw
 
 MODEL_FILES = {"models/best_model.joblib": "python train.py   # 모델 재생성 (data/processed/training.csv 필요)",
@@ -129,6 +129,7 @@ def show(feats: dict, days: pd.Series, actual, title: str) -> None:
     style.note("<b>해석 주의:</b> 이 예측은 콘텐츠 공개 시기와 잠재 관객 규모를 가늠하는 <b>보조 지표</b>입니다. "
                "시간순 내부 교차검증 R²는 약 0.49이며, 독립적인 새 영화 표본에서 검증된 점수는 아닙니다. "
                "극장 관객 수를 굿즈 구매자나 게임 이용자 수로 환산하지 않습니다.", warn=True)
+    reports.download("현재 예측 리포트 (Markdown)", reports.forecast_report(title, feats, r, actual), "ryvo_forecast.md", "dl_pr_md")
 
 
 # ---------------------------------------------------------------- 수익성 분석
@@ -176,6 +177,8 @@ def profit_tab() -> None:
     fig.add_vline(x=qty, line=dict(color="#7C7C7C", dash="dash"), annotation_text="예상 수량", annotation_font_color=style.MUTED)
     fig.update_layout(title=f"수량별 매출·총비용 (원, 가로축: {unit})", xaxis_title=unit, yaxis_title="원")
     st.plotly_chart(style.style_fig(fig, 400), width="stretch")
+    inp = {"fixed": fixed, "license": lic, "price": price, "var": var, "qty": qty}
+    reports.download("현재 수익성 리포트 (Markdown)", reports.profit_report(btype, unit, price_label, inp, r), "ryvo_profitability.md", "dl_pf_md")
 
 
 # ---------------------------------------------------------------- 모델 성능
@@ -200,6 +203,7 @@ def model_tab() -> None:
     )
     st.subheader("알고리즘별 성능 비교")
     show_t = t.drop(columns=["best_params"], errors="ignore").fillna({"선정": ""}).rename(columns={"선정": "선정 여부"})
+    show_t = show_t.round({"CV_R2(시간순)": 3, "CV_MAE": 0, "CV_RMSE": 0})
     st.dataframe(show_t, width="stretch", hide_index=True)
     fig = go.Figure(go.Bar(x=t["모델"], y=t["CV_R2(시간순)"],
                            marker_color=[style.ACCENT if s == "★" else "#7C7C7C" for s in t["선정"].fillna("")],
@@ -214,3 +218,4 @@ def model_tab() -> None:
     st.subheader("적용 한계")
     for s in sl.LIMITS:
         st.markdown(f"- {s}")
+    reports.download("현재 모델 성능 리포트 (Markdown)", reports.model_report_md(t, sel, n, n_test, sl.LIMITS), "ryvo_model_performance.md", "dl_model_md")

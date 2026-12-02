@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.modules import market_scan as ms
-from src.ui import style
+from src.ui import reports, style
 from src.ui.data import REQUIRED, get_daily, get_genres, get_summary, pw
 
 
@@ -42,6 +42,16 @@ def render() -> None:
         f"작품 수 {ms.MIN_GENRE_FILMS}편 미만인 장르는 우선순위 산정에서 제외합니다. "
         "장르 선택은 아래 그래프와 표에 적용됩니다."
     )
+
+    report = reports.market_report(y0, y1, sel_genres, sz, gr, g, n_movies)
+
+    def downloads() -> None:
+        st.subheader("리포트 다운로드")
+        d1, d2, _ = st.columns([1, 1, 2])
+        with d1:
+            reports.download("현재 분석 리포트 (Markdown)", report, f"ryvo_market_scan_{y0}-{y1}.md", "dl_ms_md")
+        with d2:
+            reports.download("장르별 표 (CSV)", g.rename_axis("장르").to_csv(), f"ryvo_genre_{y0}-{y1}.csv", "dl_ms_csv", csv=True)
 
     # ---- M01 핵심 수치 ----
     st.subheader("시장 규모 (표본)")
@@ -89,6 +99,7 @@ def render() -> None:
                "평균지수 1.0 = 전체 작품 평균.")
     if g.empty:
         st.info("선택한 조건에 해당하는 작품이 없습니다.")
+        downloads()
         return
     if sel_genres:
         share = g["관객비중(%)"].sum()
@@ -109,3 +120,4 @@ def render() -> None:
                  column_config={"총관객수": st.column_config.NumberColumn(format="%d"),
                                 "평균": st.column_config.NumberColumn(format="%d"),
                                 "중앙값": st.column_config.NumberColumn(format="%d")})
+    downloads()
