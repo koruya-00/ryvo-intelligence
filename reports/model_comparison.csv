@@ -1,5 +1,5 @@
-﻿모델,CV_R2(학습내부),Test_R2,Test_MAE,Test_RMSE,best_params,선정
-Baseline(평균),-0.17,-0.238,992131,1424178,{'model': DummyRegressor()},
-LinearRegression(Ridge),0.543,0.497,654494,907748,{'alpha': 30},★
-RandomForest,0.45,0.665,534266,741082,"{'max_depth': 3, 'min_samples_leaf': 3, 'n_estimators': 300}",
-GradientBoosting,0.403,0.499,622923,906088,"{'learning_rate': 0.03, 'max_depth': 2, 'n_estimators': 50}",
+﻿모델,CV_R2(시간순),CV_MAE,CV_RMSE,best_params,선정
+"Ridge (기존 입력, alpha=30)",0.38959114648442794,360036.10043551255,564287.4918786552,"[{""alpha"": 30}, {""alpha"": 30}, {""alpha"": 30}]",
+Ridge (중복 입력 축소),0.48970907024973775,340783.55526820663,515939.6873269444,"[{""regressor__model__alpha"": 10}, {""regressor__model__alpha"": 30}, {""regressor__model__alpha"": 1}]",★
+RandomForest,0.3532953546849179,342956.1930142743,580821.9250903894,"[{""regressor__model__max_depth"": 2, ""regressor__model__min_samples_leaf"": 2, ""regressor__model__n_estimators"": 300}, {""regressor__model__max_depth"": 5, ""regressor__model__min_samples_leaf"": 8, ""regressor__model__n_estimators"": 300}, {""regressor__model__max_depth"": 2, ""regressor__model__min_samples_leaf"": 2, ""regressor__model__n_estimators"": 300}]",
+GradientBoosting,0.4810357488584447,348855.7519381473,520305.8788039409,"[{""regressor__model__learning_rate"": 0.03, ""regressor__model__max_depth"": 2, ""regressor__model__n_estimators"": 50}, {""regressor__model__learning_rate"": 0.03, ""regressor__model__max_depth"": 2, ""regressor__model__n_estimators"": 50}, {""regressor__model__learning_rate"": 0.03, ""regressor__model__max_depth"": 3, ""regressor__model__n_estimators"": 50}]",

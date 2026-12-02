@@ -1,23 +1,14 @@
-"""모델 학습·비교 (응용 SW 와 분리). 실행: python train.py
+"""학습 데이터 내부의 시간순 검증으로 모델을 비교하고 선택한다."""
+import json
 
-1) 개봉일 기준 분할: 오래된 80% = 학습, 최근 20% = 최종 테스트(모델 선정/튜닝에 사용하지 않음)
-2) 학습 데이터 안에서만 5-겹 교차검증 + GridSearch 로 튜닝
-3) 최종 테스트는 선정된 모델로 딱 한 번 평가
-4) 모델(전처리 Pipeline 포함)을 joblib 으로 저장
-"""
 import joblib
-import matplotlib
 import numpy as np
 import pandas as pd
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
-from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.metrics import make_scorer, r2_score
-from sklearn.model_selection import GridSearchCV, KFold
+from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
@@ -25,75 +16,244 @@ from src.evaluation import evaluate_regression
 from src.prediction import FEATURES
 
 SEED = 42
-LOG_COLS = ["day1_audi", "day7_audi", "first7_audi_sum", "daily_avg_audi", "avg_scrn", "avg_show"]
-PLAIN_COLS = ["showTm", "open_month", "decay_rate"]
+OUTER_SPLITS = 3
+OUTER_TEST_DATES = 6
+INNER_SPLITS = 3
+INNER_TEST_DATES = 4
+RIDGE_OLD_NAME = "Ridge (기존 입력, alpha=30)"
+RIDGE_NEW_NAME = "Ridge (중복 입력 축소)"
+
+OLD_FEATURES = FEATURES
+REDUCED_FEATURES = [
+    "genre",
+    "showTm",
+    "open_month",
+    "first7_audi_sum",
+    "avg_scrn",
+    "avg_show",
+]
+LOG_COLS = {
+    "showTm",
+    "day1_audi",
+    "day7_audi",
+    "first7_audi_sum",
+    "daily_avg_audi",
+    "avg_scrn",
+    "avg_show",
+}
+
+MODEL_SPECS = {
+    RIDGE_OLD_NAME: {
+        "features": OLD_FEATURES,
+        "model": Ridge(alpha=30),
+        "grid": None,
+    },
+    RIDGE_NEW_NAME: {
+        "features": REDUCED_FEATURES,
+        "model": Ridge(),
+        "grid": {
+            "regressor__model__alpha": [1, 10, 30, 100, 300, 1000]
+        },
+    },
+    "RandomForest": {
+        "features": REDUCED_FEATURES,
+        "model": RandomForestRegressor(random_state=SEED),
+        "grid": {
+            "regressor__model__n_estimators": [100, 300],
+            "regressor__model__max_depth": [2, 5],
+            "regressor__model__min_samples_leaf": [2, 8],
+        },
+    },
+    "GradientBoosting": {
+        "features": REDUCED_FEATURES,
+        "model": GradientBoostingRegressor(random_state=SEED),
+        "grid": {
+            "regressor__model__n_estimators": [50, 100],
+            "regressor__model__learning_rate": [0.03, 0.1],
+            "regressor__model__max_depth": [2, 3],
+        },
+    },
+}
 
 
-def clipped_r2(y, p):  # 튜닝 점수도 '음수 예측 → 0' 기준으로 계산
-    return r2_score(y, np.clip(p, 0, None))
+def clipped_r2(y_true, y_pred):
+    """음수 관객 예측을 0으로 제한한 뒤 R²를 계산한다."""
+    return r2_score(y_true, np.clip(y_pred, 0, None))
 
 
-def make_pipeline(model) -> Pipeline:
-    """전처리(로그변환·스케일링·원-핫) + 모델. 타깃은 log1p 로 변환해 학습하고 원래 단위로 되돌린다."""
-    pre = ColumnTransformer([
-        ("log", Pipeline([("log", FunctionTransformer(np.log1p)), ("sc", StandardScaler())]), LOG_COLS),
-        ("num", StandardScaler(), PLAIN_COLS),
-        ("genre", OneHotEncoder(handle_unknown="ignore", min_frequency=3), ["genre"]),
-    ])
-    reg = TransformedTargetRegressor(Pipeline([("pre", pre), ("model", model)]),
-                                     func=np.log1p, inverse_func=np.expm1)
-    return reg
+def time_series_splits(
+    frame: pd.DataFrame, n_splits: int, test_size_dates: int
+):
+    """같은 개봉일 영화가 학습·검증에 나뉘지 않도록 날짜 단위로 분할한다."""
+    dates = np.sort(frame["openDt"].drop_duplicates().to_numpy())
+    splitter = TimeSeriesSplit(n_splits=n_splits, test_size=test_size_dates)
+    for train_dates, valid_dates in splitter.split(dates):
+        train_mask = frame["openDt"].isin(dates[train_dates])
+        valid_mask = frame["openDt"].isin(dates[valid_dates])
+        yield np.flatnonzero(train_mask), np.flatnonzero(valid_mask)
+
+
+def make_pipeline(
+    model, feature_columns: list[str], min_frequency: int = 3
+):
+    """수치 특성을 전처리하고 장르를 원-핫 인코딩한 회귀 Pipeline을 만든다."""
+    numeric_columns = [column for column in feature_columns if column != "genre"]
+    log_columns = [column for column in numeric_columns if column in LOG_COLS]
+    other_columns = [column for column in numeric_columns if column not in LOG_COLS]
+
+    transformers = []
+    if log_columns:
+        transformers.append(
+            (
+                "log",
+                Pipeline(
+                    [
+                        (
+                            "log",
+                            FunctionTransformer(
+                                np.log1p, feature_names_out="one-to-one"
+                            ),
+                        ),
+                        ("scale", StandardScaler()),
+                    ]
+                ),
+                log_columns,
+            )
+        )
+    if other_columns:
+        if isinstance(model, (RandomForestRegressor, GradientBoostingRegressor)):
+            transformers.append(("num", "passthrough", other_columns))
+        else:
+            transformers.append(("num", StandardScaler(), other_columns))
+    transformers.append(
+        (
+            "genre",
+            OneHotEncoder(
+                handle_unknown="ignore", min_frequency=min_frequency
+            ),
+            ["genre"],
+        )
+    )
+    preprocessor = ColumnTransformer(transformers)
+    regressor = Pipeline([("pre", preprocessor), ("model", model)])
+    return TransformedTargetRegressor(
+        regressor, func=np.log1p, inverse_func=np.expm1
+    )
+
+
+def evaluate_candidate(name: str, frame: pd.DataFrame) -> dict:
+    """중첩된 시간순 교차검증으로 후보 모델의 성능을 평가한다."""
+    spec = MODEL_SPECS[name]
+    features = spec["features"]
+    actual, predicted, fold_params = [], [], []
+
+    for train_idx, valid_idx in time_series_splits(
+        frame, OUTER_SPLITS, OUTER_TEST_DATES
+    ):
+        train = frame.iloc[train_idx].reset_index(drop=True)
+        valid = frame.iloc[valid_idx]
+        estimator = make_pipeline(spec["model"], features)
+        if spec["grid"] is None:
+            estimator.fit(train[features], train["y_audi_8_30"])
+            fold_params.append({"alpha": 30})
+        else:
+            inner_cv = list(
+                time_series_splits(train, INNER_SPLITS, INNER_TEST_DATES)
+            )
+            search = GridSearchCV(
+                estimator,
+                spec["grid"],
+                scoring=make_scorer(clipped_r2),
+                cv=inner_cv,
+                n_jobs=1,
+            )
+            search.fit(train[features], train["y_audi_8_30"])
+            estimator = search.best_estimator_
+            fold_params.append(search.best_params_)
+
+        actual.extend(valid["y_audi_8_30"].tolist())
+        predicted.extend(
+            np.clip(estimator.predict(valid[features]), 0, None).tolist()
+        )
+
+    metrics = evaluate_regression(actual, predicted)
+    return {
+        "모델": name,
+        "CV_R2(시간순)": metrics["R2"],
+        "CV_MAE": metrics["MAE"],
+        "CV_RMSE": metrics["RMSE"],
+        "best_params": json.dumps(fold_params, ensure_ascii=False),
+    }
+
+
+def fit_selected_model(name: str, frame: pd.DataFrame):
+    """선택된 모델을 개발용 표본 전체로 다시 학습한다."""
+    spec = MODEL_SPECS[name]
+    features = spec["features"]
+    estimator = make_pipeline(spec["model"], features)
+    if spec["grid"] is None:
+        estimator.fit(frame[features], frame["y_audi_8_30"])
+        return estimator
+
+    cv = list(time_series_splits(frame, INNER_SPLITS, INNER_TEST_DATES))
+    search = GridSearchCV(
+        estimator,
+        spec["grid"],
+        scoring=make_scorer(clipped_r2),
+        cv=cv,
+        n_jobs=1,
+    )
+    search.fit(frame[features], frame["y_audi_8_30"])
+    return search.best_estimator_
 
 
 def main():
-    df = pd.read_csv("data/processed/training.csv", parse_dates=["openDt"]).sort_values("openDt")
-    n_test = round(len(df) * 0.2)
-    train, test = df.iloc[:-n_test], df.iloc[-n_test:]
-    print(f"학습 {len(train)}편 ({train.openDt.min().date()}~{train.openDt.max().date()}), "
-          f"테스트 {len(test)}편 ({test.openDt.min().date()}~{test.openDt.max().date()})")
-    Xtr, ytr, Xte, yte = train[FEATURES], train.y_audi_8_30, test[FEATURES], test.y_audi_8_30
+    df = pd.read_csv(
+        "data/processed/training.csv", parse_dates=["openDt"]
+    ).sort_values(["openDt", "movieCd"], kind="mergesort")
+    holdout_size = round(len(df) * 0.2)
+    development = df.iloc[:-holdout_size].reset_index(drop=True)
+    holdout = df.iloc[-holdout_size:]
 
-    cv = KFold(5, shuffle=True, random_state=SEED)
-    candidates = {
-        "Baseline(평균)": (DummyRegressor(strategy="mean"), {}),
-        "LinearRegression(Ridge)": (Ridge(), {"regressor__model__alpha": [0.1, 1, 10, 30]}),
-        "RandomForest": (RandomForestRegressor(random_state=SEED),
-                         {"regressor__model__n_estimators": [100, 300],
-                          "regressor__model__max_depth": [3, 5, None],
-                          "regressor__model__min_samples_leaf": [1, 3]}),
-        "GradientBoosting": (GradientBoostingRegressor(random_state=SEED),
-                             {"regressor__model__n_estimators": [50, 100, 200],
-                              "regressor__model__learning_rate": [0.03, 0.1],
-                              "regressor__model__max_depth": [2, 3]}),
-    }
-    rows, fitted = [], {}
-    for name, (model, grid) in candidates.items():
-        gs = GridSearchCV(make_pipeline(model), grid or {"regressor__model": [model]},
-                          scoring=make_scorer(clipped_r2), cv=cv, n_jobs=1).fit(Xtr, ytr)
-        m = evaluate_regression(yte, gs.predict(Xte))   # 테스트는 선정 후 참고용 기록
-        fitted[name] = gs.best_estimator_
-        rows.append({"모델": name, "CV_R2(학습내부)": round(gs.best_score_, 3),
-                     "Test_R2": round(m["R2"], 3), "Test_MAE": round(m["MAE"]), "Test_RMSE": round(m["RMSE"]),
-                     "best_params": {k.split("__")[-1]: v for k, v in gs.best_params_.items() if "__" in k}})
+    print(
+        f"개발 표본 {len(development)}편 "
+        f"({development.openDt.min().date()}~{development.openDt.max().date()})"
+    )
+    print(
+        f"기존 홀드아웃 {len(holdout)}편 "
+        f"({holdout.openDt.min().date()}~{holdout.openDt.max().date()})"
+        " — 이번 튜닝과 평가에 사용하지 않음"
+    )
+
+    rows = [evaluate_candidate(name, development) for name in MODEL_SPECS]
     table = pd.DataFrame(rows)
+    baseline_score = table.loc[
+        table["모델"] == RIDGE_OLD_NAME, "CV_R2(시간순)"
+    ].iloc[0]
+    alternatives = table[table["모델"] != RIDGE_OLD_NAME]
+    best_alternative = alternatives.sort_values(
+        "CV_R2(시간순)", ascending=False
+    ).iloc[0]
+    if best_alternative["CV_R2(시간순)"] > baseline_score:
+        best_name = best_alternative["모델"]
+    else:
+        best_name = RIDGE_OLD_NAME
+
+    table["선정"] = table["모델"].eq(best_name).map(
+        {True: "★", False: ""}
+    )
+    table.to_csv(
+        "reports/model_comparison.csv", index=False, encoding="utf-8-sig"
+    )
     print(table.drop(columns="best_params").to_string(index=False))
-
-    # 모델 선정은 '학습 내부 교차검증 R²' 로만 한다 (테스트 결과로 고르지 않음)
-    best_name = table.sort_values("CV_R2(학습내부)").iloc[-1]["모델"]
-    best = fitted[best_name]
     print("선정 모델:", best_name)
-    table["선정"] = table["모델"].eq(best_name).map({True: "★", False: ""})
-    table.to_csv("reports/model_comparison.csv", index=False, encoding="utf-8-sig")
 
+    best = fit_selected_model(best_name, development)
     joblib.dump(best, "models/best_model.joblib")
-    pred = np.clip(best.predict(Xte), 0, None)
-    plt.rcParams["font.family"] = "Malgun Gothic"; plt.rcParams["axes.unicode_minus"] = False
-    fig, ax = plt.subplots(figsize=(6, 6))
-    ax.scatter(yte / 1e4, pred / 1e4); lim = max(yte.max(), pred.max()) / 1e4 * 1.05
-    ax.plot([0, lim], [0, lim], "k--", lw=1)
-    ax.set(xlabel="실제 8~30일차 관객 (만 명)", ylabel="예측 (만 명)",
-           title=f"{best_name} 테스트 {len(test)}편 (R²={evaluate_regression(yte, pred)['R2']:.2f})")
-    fig.tight_layout(); fig.savefig("reports/actual_vs_pred.png", dpi=120)
+    print(
+        "저장 완료: models/best_model.joblib "
+        "(모델 선택은 개발 표본의 시간순 CV로만 수행)"
+    )
 
 
 if __name__ == "__main__":

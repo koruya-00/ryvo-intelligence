@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -127,7 +126,8 @@ def show(feats: dict, days: pd.Series, actual, title: str) -> None:
                            y=[r["first7_daily_avg"], r["future23_daily_avg_pred"]], marker_color=["#7C7C7C", style.ACCENT]))
     fig.update_layout(title="일평균 관객 비교 (명)")
     b.plotly_chart(style.style_fig(fig, 340), width="stretch")
-    style.note("<b>해석 주의:</b> 이 예측은 콘텐츠 공개 시기와 잠재 관객 규모를 가늠하는 <b>보조 지표</b>입니다. 모델 테스트 R² 0.50 수준이며, "
+    style.note("<b>해석 주의:</b> 이 예측은 콘텐츠 공개 시기와 잠재 관객 규모를 가늠하는 <b>보조 지표</b>입니다. "
+               "시간순 내부 교차검증 R²는 약 0.49이며, 독립적인 새 영화 표본에서 검증된 점수는 아닙니다. "
                "극장 관객 수를 굿즈 구매자나 게임 이용자 수로 환산하지 않습니다.", warn=True)
 
 
@@ -185,29 +185,32 @@ def model_tab() -> None:
     t, sel, n, n_test = sl.load_model_report()
     k = st.columns(4)
     with k[0]:
-        style.card("선정 모델", str(sel["모델"]), "학습 내부 교차검증 기준 선정")
+        style.card("선정 모델", str(sel["모델"]), "시간순 교차검증 기준 선정")
     with k[1]:
-        style.card("테스트 R²", f"{sel['Test_R2']:.2f}", f"CV R² {sel['CV_R2(학습내부)']:.2f} · 잠정 목표 0.80 미달", accent=True)
+        style.card("시간순 CV R²", f"{sel['CV_R2(시간순)']:.2f}", "잠정 목표 0.80", accent=True)
     with k[2]:
-        style.card("테스트 MAE", f"{sel['Test_MAE']:,.0f}명", "평균 절대 오차")
+        style.card("시간순 CV MAE", f"{sel['CV_MAE']:,.0f}명", "평균 절대 오차")
     with k[3]:
-        style.card("테스트 RMSE", f"{sel['Test_RMSE']:,.0f}명", "큰 오차에 민감한 지표")
+        style.card("시간순 CV RMSE", f"{sel['CV_RMSE']:,.0f}명", "큰 오차에 민감한 지표")
     st.write("")
-    style.note(f"<b>학습 데이터:</b> 실제 영화 {n}편 (학습 {n - n_test}편 · 최종 테스트 {n_test}편, 개봉일 기준 분할). 정답 = 개봉 8~30일차 추가 관객 수.")
+    style.note(
+        f"<b>학습 데이터:</b> 실제 영화 {n}편 "
+        f"(교차검증 개발 표본 {n - n_test}편 · 기존 홀드아웃 {n_test}편은 이번 평가에서 제외). "
+        "정답 = 개봉 8~30일차 추가 관객 수."
+    )
     st.subheader("알고리즘별 성능 비교")
     show_t = t.drop(columns=["best_params"], errors="ignore").fillna({"선정": ""}).rename(columns={"선정": "선정 여부"})
     st.dataframe(show_t, width="stretch", hide_index=True)
-    fig = go.Figure(go.Bar(x=t["모델"], y=t["Test_R2"],
+    fig = go.Figure(go.Bar(x=t["모델"], y=t["CV_R2(시간순)"],
                            marker_color=[style.ACCENT if s == "★" else "#7C7C7C" for s in t["선정"].fillna("")],
-                           text=[f"{v:.2f}" for v in t["Test_R2"]], textposition="outside"))
+                           text=[f"{v:.2f}" for v in t["CV_R2(시간순)"]], textposition="outside"))
     fig.add_hline(y=0.8, line=dict(color="#FFFFFF", dash="dash"), annotation_text="잠정 목표 0.80", annotation_font_color=style.MUTED)
-    fig.update_layout(title="모델별 테스트 R²", yaxis=dict(range=[min(-0.4, t["Test_R2"].min() - 0.1), 1], title="R²"))
+    fig.update_layout(title="모델별 시간순 교차검증 R²", yaxis=dict(range=[min(-0.4, t["CV_R2(시간순)"].min() - 0.1), 1], title="R²"))
     st.plotly_chart(style.style_fig(fig, 340), width="stretch")
-    st.caption("Random Forest의 테스트 R²가 더 높지만, 모델 선정은 테스트 결과가 아닌 학습 내부 교차검증으로 했습니다(테스트 데이터 누출 방지). 테스트 16편이라 순위 차이는 우연일 수 있습니다.")
-    st.subheader("실제값 vs 예측값 (최종 테스트)")
-    img = Path("reports/actual_vs_pred.png")
-    if img.exists():
-        st.image(str(img), width=520)
+    st.caption(
+        "같은 개봉일 영화는 같은 시간순 fold에 포함됩니다. "
+        "기존 최종 홀드아웃은 이번 모델 선택·튜닝·평가에 사용하지 않았습니다."
+    )
     st.subheader("적용 한계")
     for s in sl.LIMITS:
         st.markdown(f"- {s}")
