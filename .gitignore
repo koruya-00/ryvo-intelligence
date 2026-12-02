@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+# 원시 API 응답/수집 CSV는 KOBIS 재배포 조건 확인 전까지 커밋하지 않음
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+models/*.joblib
+.vscode/
