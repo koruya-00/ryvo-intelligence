@@ -73,7 +73,35 @@ CRITERIA = {
     "EXPLORE": {"exp_short": "짧은 영상으로 재구성할 요소", "exp_share": "공유·참여 유도 가능성",
                 "exp_promo": "영화 홍보 콘텐츠와의 연계성", "exp_ease": "콘텐츠 제작 용이성"},
 }
-DISCLAIMER = "※ 이 점수는 기획자 입력(1~5점) 기반의 적합성 지표이며, 검증된 구매 확률이나 수익 예측이 아닙니다."
+DISCLAIMER = (
+    "※ 규칙 기반 기획 적합성 지표입니다. 확인된 기준만 같은 가중치로 평균하며 "
+    "미확인 항목은 제외합니다. 실제 소비자 수요나 사업 성공 확률을 뜻하지 않습니다."
+)
+CONTENT_FEATURES = {
+    "worldview": "독특한 세계관",
+    "character_symbol": "대표 캐릭터·시각적 상징",
+    "merch_object": "상품화 가능한 오브젝트",
+    "game_scene": "게임화 가능한 행동·명장면",
+    "customization": "커스터마이징 가능성",
+    "repeat_engagement": "반복적인 참여 가능성",
+    "short_video": "짧은 홍보 영상 활용 요소",
+    "production_difficulty": "콘텐츠 제작 난이도",
+}
+FEATURE_CHOICES = ["미확인", "없음", "약함", "보통", "뚜렷함"]
+DIFFICULTY_CHOICES = ["미확인", "낮음", "보통", "높음"]
+FEATURE_SCORES = {"없음": 1, "약함": 2, "보통": 3, "뚜렷함": 5}
+DIFFICULTY_SCORES = {"낮음": 5, "보통": 3, "높음": 1}
+MIN_KNOWN_CRITERIA = 2
+FEATURE_TO_CRITERIA = {
+    "worldview": ["play_world"],
+    "character_symbol": ["shop_object", "exp_promo"],
+    "merch_object": ["shop_object", "shop_product"],
+    "game_scene": ["play_action"],
+    "customization": ["shop_custom"],
+    "repeat_engagement": ["play_repeat", "exp_share"],
+    "short_video": ["exp_short", "exp_promo"],
+    "production_difficulty": ["play_ease", "shop_feasible", "exp_ease"],
+}
 
 
 def evaluate_services(scores: dict, rights_confirmed) -> dict:
@@ -93,6 +121,166 @@ def evaluate_services(scores: dict, rights_confirmed) -> dict:
     top = [s for s in res if res[s]["점수(100점)"] == best]
     rights = {True: "확인됨", False: "미확인 — 서비스 검토 전 권리 확인 필요", None: "미입력"}[rights_confirmed]
     return {"서비스": res, "우선 검토": top, "IP 권리 확인": rights, "주의": DISCLAIMER}
+
+
+def evaluate_content_features(
+    features: dict[str, str], rights_confirmed: bool | None
+) -> dict:
+    """확인된 콘텐츠 특징을 기존 I06 기준에 연결해 서비스 적합성을 산출한다."""
+    expected = set(CONTENT_FEATURES)
+    missing = expected - features.keys()
+    extra = features.keys() - expected
+    valid_values = set(FEATURE_CHOICES) | {"낮음", "높음"}
+    invalid = {
+        key: value
+        for key, value in features.items()
+        if key in expected and value not in valid_values
+    }
+    if missing or extra or invalid:
+        raise ValueError(
+            f"콘텐츠 특징 입력을 확인하세요. 누락: {sorted(missing)}, "
+            f"알 수 없는 항목: {sorted(extra)}, 잘못된 값: {invalid}"
+        )
+    if rights_confirmed is not None and not isinstance(rights_confirmed, bool):
+        raise ValueError("IP 권리 확인 상태는 True, False 또는 None이어야 합니다.")
+
+    evidence = {key: [] for items in CRITERIA.values() for key in items}
+    for feature_key, criteria in FEATURE_TO_CRITERIA.items():
+        value = features[feature_key]
+        if value == "미확인":
+            continue
+        if feature_key == "production_difficulty":
+            if value not in DIFFICULTY_SCORES:
+                raise ValueError("제작 난이도는 낮음, 보통, 높음 또는 미확인으로 입력하세요.")
+            score = DIFFICULTY_SCORES[value]
+        else:
+            if value in ("낮음", "높음"):
+                raise ValueError(f"{CONTENT_FEATURES[feature_key]} 입력값이 올바르지 않습니다.")
+            score = FEATURE_SCORES[value]
+        for criterion in criteria:
+            evidence[criterion].append((feature_key, value, score))
+
+    criterion_scores = {
+        key: sum(item[2] for item in items) / len(items) if items else None
+        for key, items in evidence.items()
+    }
+    criterion_labels = {
+        key: label for items in CRITERIA.values() for key, label in items.items()
+    }
+    services = {}
+    for service, criteria in CRITERIA.items():
+        known = [
+            (key, criterion_scores[key])
+            for key in criteria
+            if criterion_scores[key] is not None
+        ]
+        score = (
+            round(sum(value for _, value in known) / (5 * len(known)) * 100, 1)
+            if len(known) >= MIN_KNOWN_CRITERIA
+            else None
+        )
+        reasons = []
+        for key, value in known:
+            sources = ", ".join(
+                f"{CONTENT_FEATURES[feature]}: {state} → {source_score}/5"
+                for feature, state, source_score in evidence[key]
+            )
+            reasons.append(f"{criterion_labels[key]} {value:.1f}/5 ({sources})")
+        missing_criteria = [
+            criterion_labels[key]
+            for key in criteria
+            if criterion_scores[key] is None
+        ]
+        services[service] = {
+            "점수(100점)": score,
+            "정보량": f"{len(known)}/{len(criteria)}",
+            "강점": [
+                criterion_labels[key] for key, value in known if value >= 4
+            ],
+            "부족": [
+                criterion_labels[key] for key, value in known if value <= 2
+            ],
+            "근거": reasons or ["확인된 평가 기준 없음"],
+            "추가 확인": missing_criteria,
+        }
+
+    scored_services = {
+        service: result["점수(100점)"]
+        for service, result in services.items()
+        if result["점수(100점)"] is not None
+    }
+    if scored_services:
+        best_score = max(scored_services.values())
+        priority = [
+            service
+            for service, score in scored_services.items()
+            if score == best_score
+        ]
+    else:
+        priority = []
+
+    positive = {
+        key
+        for key, value in features.items()
+        if value in ("약함", "보통", "뚜렷함")
+    }
+    plans = []
+    play_features = positive & {"worldview", "game_scene", "repeat_engagement"}
+    if play_features:
+        labels = ", ".join(CONTENT_FEATURES[key] for key in sorted(play_features))
+        plans.append(
+            f"PLAY: 확인된 {labels}를 핵심 상호작용이나 반복 참여 시제품으로 검토합니다."
+        )
+    shop_features = positive & {"character_symbol", "merch_object", "customization"}
+    if shop_features:
+        labels = ", ".join(CONTENT_FEATURES[key] for key in sorted(shop_features))
+        plans.append(
+            f"SHOP: 확인된 {labels}를 활용한 소량 시제품 또는 맞춤화 안을 검토합니다."
+        )
+    explore_features = positive & {
+        "character_symbol",
+        "repeat_engagement",
+        "short_video",
+    }
+    if explore_features:
+        labels = ", ".join(CONTENT_FEATURES[key] for key in sorted(explore_features))
+        plans.append(
+            f"EXPLORE: 확인된 {labels}를 짧은 홍보 콘텐츠나 참여 소재로 검토합니다."
+        )
+    if not plans:
+        plans.append("확인된 활용 특징이 없어 기획 방향 제안을 보류합니다.")
+
+    follow_up = []
+    unknown_features = [
+        CONTENT_FEATURES[key]
+        for key, value in features.items()
+        if value == "미확인"
+    ]
+    if unknown_features:
+        follow_up.append("미확인 콘텐츠 특징: " + ", ".join(unknown_features))
+    for service, result in services.items():
+        if result["추가 확인"]:
+            follow_up.append(
+                f"{service} 추가 확인 기준: " + ", ".join(result["추가 확인"])
+            )
+    if rights_confirmed is not True:
+        follow_up.append("서비스 검토 전에 IP 권리 보유자와 이용 범위를 확인합니다.")
+    if not follow_up:
+        follow_up.append("실제 소비자 반응과 제작 원가는 별도로 검증해야 합니다.")
+
+    rights = {
+        True: "확인됨",
+        False: "미확인 — 서비스 검토 전 권리 확인 필요",
+        None: "미입력",
+    }[rights_confirmed]
+    return {
+        "서비스": services,
+        "우선 검토": priority,
+        "IP 권리 확인": rights,
+        "기획 방향": plans,
+        "추가 확인": follow_up,
+        "주의": DISCLAIMER,
+    }
 
 
 def ask_scores():

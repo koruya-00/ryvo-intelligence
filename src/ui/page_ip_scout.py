@@ -104,50 +104,152 @@ def not_in_scope(name: str) -> None:
 
 # ---------------------------------------------------------------- IP 확장 평가
 def expand_tab() -> None:
-    st.markdown("기획자가 영화의 특징을 **1~5점**으로 평가하면 PLAY · SHOP · EXPLORE 적합성을 100점 만점으로 환산합니다.")
-    style.note("이 점수는 <b>기획자 입력에 기반한 적합성 지표</b>입니다. 검증된 구매 확률이나 수익 예측값이 아니며, 실제 흥행 통계와는 별개입니다.")
+    summary = get_summary().sort_values("openDt", ascending=False)
+    if summary.empty:
+        st.info("평가할 영화 정보가 없습니다.")
+        return
+    labels = {
+        f"{row.movieNm} — {row.openDt.date()} ({row.movieCd})": row.movieCd
+        for row in summary.itertuples()
+    }
+    wonka = summary[summary.movieNm == "웡카"]
+    default_code = wonka.iloc[0].movieCd if not wonka.empty else summary.iloc[0].movieCd
+    default_label = next(label for label, code in labels.items() if code == default_code)
+    selected_label = pw(
+        "selectbox",
+        "평가 대상 영화 (KOBIS)",
+        "ex_movie",
+        default_label,
+        options=list(labels),
+    )
+    movie = summary[summary.movieCd == labels[selected_label]].iloc[0]
+    movie_info = ip.profile(movie)
+    profile_cols = st.columns(3)
+    with profile_cols[0]:
+        style.card("영화", movie_info["영화명"], str(movie_info["개봉일"]))
+    with profile_cols[1]:
+        style.card("KOBIS 장르", movie_info["장르"] or "미확보")
+    with profile_cols[2]:
+        style.card(
+            "TOP10 관측 누적 관객",
+            style.people(movie_info["확보 누적 관객(명)"]),
+            "최종 관객·상품/게임 수요와 다를 수 있음",
+        )
+    st.write("")
+    mode = pw(
+        "radio",
+        "평가 방식",
+        "ex_mode",
+        "콘텐츠 특징 자동 평가",
+        options=["콘텐츠 특징 자동 평가", "기존 12개 점수 직접 입력"],
+        horizontal=True,
+    )
+    if mode == "콘텐츠 특징 자동 평가":
+        st.markdown(
+            "각 특징의 확인 수준을 선택합니다. ‘미확인’은 점수 계산에서 제외하고, "
+            "수동 점수 입력은 기존 방식을 선택해 이용할 수 있습니다."
+        )
+        style.note(
+            "규칙 변환: 없음 1점 · 약함 2점 · 보통 3점 · 뚜렷함 5점. "
+            "제작 난이도는 낮을수록 실행 용이성 점수가 높습니다."
+        )
     with st.form("expand_form"):
-        title = pw("text_input", "평가 대상 IP (선택)", "ex_title", "", placeholder="예: 웡카")
-        scores: dict[str, int] = {}
-        cols = st.columns(3)
-        for col, (svc, items) in zip(cols, ip.CRITERIA.items()):
-            with col:
-                st.markdown(f"**{svc}**")
-                for key, label in items.items():
-                    scores[key] = pw("slider", label, f"ex_{key}", 3, min_value=1, max_value=5)
+        if mode == "콘텐츠 특징 자동 평가":
+            features = {}
+            cols = st.columns(2)
+            for index, (key, label) in enumerate(ip.CONTENT_FEATURES.items()):
+                options = (
+                    ip.DIFFICULTY_CHOICES
+                    if key == "production_difficulty"
+                    else ip.FEATURE_CHOICES
+                )
+                features[key] = pw(
+                    "selectbox",
+                    label,
+                    f"ex_feature_{key}",
+                    "미확인",
+                    options=options,
+                    container=cols[index % 2],
+                )
+        else:
+            scores: dict[str, int] = {}
+            cols = st.columns(3)
+            for col, (service, items) in zip(cols, ip.CRITERIA.items()):
+                with col:
+                    st.markdown(f"**{service}**")
+                    for key, label in items.items():
+                        scores[key] = pw(
+                            "slider",
+                            label,
+                            f"ex_{key}",
+                            3,
+                            min_value=1,
+                            max_value=5,
+                        )
         rights = pw("radio", "IP 권리 확인 상태", "ex_rights", "미입력", options=["확인됨", "미확인", "미입력"], horizontal=True)
         go_eval = st.form_submit_button("평가 실행")
     if go_eval:
-        st.session_state["ip_eval"] = {"title": title, "result": ip.evaluate_services(
-            scores, {"확인됨": True, "미확인": False, "미입력": None}[rights])}
+        rights_value = {"확인됨": True, "미확인": False, "미입력": None}[rights]
+        result = (
+            ip.evaluate_content_features(features, rights_value)
+            if mode == "콘텐츠 특징 자동 평가"
+            else ip.evaluate_services(scores, rights_value)
+        )
+        st.session_state["ip_eval"] = {
+            "movieCd": movie.movieCd,
+            "mode": mode,
+            "result": result,
+        }
     saved = st.session_state.get("ip_eval")
-    if not saved:
-        st.info("항목을 입력하고 '평가 실행'을 누르세요.")
+    if not saved or saved.get("movieCd") != movie.movieCd or saved.get("mode") != mode:
+        st.info("특징을 입력하고 '평가 실행'을 누르세요.")
         return
     r = saved["result"]
-    st.subheader(f"평가 결과{' — ' + saved['title'] if saved['title'] else ''}")
+    st.subheader(f"평가 결과 — {movie_info['영화명']}")
     k = st.columns(4)
     for col, (svc, v) in zip(k[:3], r["서비스"].items()):
         with col:
-            style.card(svc, f"{v['점수(100점)']:.1f}점", "100점 만점", accent=svc in r["우선 검토"])
+            score = v["점수(100점)"]
+            score_text = f"{score:.1f}점" if score is not None else "정보 부족"
+            detail = f"{v.get('정보량', '12/12')} 기준 활용"
+            style.card(svc, score_text, detail, accent=svc in r["우선 검토"])
     with k[3]:
-        style.card("우선 검토 서비스", " · ".join(r["우선 검토"]), "최고 점수 기준")
+        style.card(
+            "우선 검토 서비스",
+            " · ".join(r["우선 검토"]) if r["우선 검토"] else "추가 정보 필요",
+            "산출 가능한 서비스 중 최고 점수",
+        )
     st.write("")
     names = list(r["서비스"])
-    vals = [r["서비스"][s]["점수(100점)"] for s in names]
+    vals = [
+        r["서비스"][service]["점수(100점)"]
+        for service in names
+    ]
     fig = go.Figure(go.Bar(x=names, y=vals, marker_color=[style.ACCENT if s in r["우선 검토"] else "#7C7C7C" for s in names],
-                           text=[f"{v:.1f}" for v in vals], textposition="outside"))
-    fig.update_layout(title="서비스별 적합성 점수 (기획자 입력 기반)", yaxis=dict(range=[0, 110], title="점"))
+                           text=[f"{v:.1f}" if v is not None else "정보 부족" for v in vals], textposition="outside"))
+    fig.update_layout(title="서비스별 기획 적합성 점수", yaxis=dict(range=[0, 110], title="점"))
     st.plotly_chart(style.style_fig(fig, 320), width="stretch")
     if r["IP 권리 확인"].startswith("미확인"):
         style.note(f"<b>IP 권리 확인 상태:</b> {r['IP 권리 확인']}", warn=True)
     else:
         style.note(f"<b>IP 권리 확인 상태:</b> {r['IP 권리 확인']}")
+    if "기획 방향" in r:
+        st.subheader("기획 방향")
+        for direction in r["기획 방향"]:
+            st.markdown(f"- {direction}")
+        st.subheader("추가 확인 필요 정보")
+        for item in r["추가 확인"]:
+            st.markdown(f"- {item}")
     for svc, v in r["서비스"].items():
         with st.expander(f"{svc} — 강점 / 부족 / 평가 근거", expanded=False):
             st.markdown("**강점(4점 이상):** " + (", ".join(v["강점"]) or "없음"))
             st.markdown("**부족한 항목(2점 이하):** " + (", ".join(v["부족"]) or "없음"))
-            st.caption("근거: " + v["근거"])
+            if isinstance(v["근거"], list):
+                st.caption("근거: " + " / ".join(v["근거"]))
+                if v.get("추가 확인"):
+                    st.caption("미확인 기준: " + ", ".join(v["추가 확인"]))
+            else:
+                st.caption("근거: " + v["근거"])
     st.caption(r["주의"])
 
 
