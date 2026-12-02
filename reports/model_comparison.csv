@@ -1,0 +1,5 @@
+﻿모델,CV_R2(학습내부),Test_R2,Test_MAE,Test_RMSE,best_params,선정
+Baseline(평균),-0.17,-0.238,992131,1424178,{'model': DummyRegressor()},
+LinearRegression(Ridge),0.543,0.497,654494,907748,{'alpha': 30},★
+RandomForest,0.45,0.665,534266,741082,"{'max_depth': 3, 'min_samples_leaf': 3, 'n_estimators': 300}",
+GradientBoosting,0.403,0.499,622923,906088,"{'learning_rate': 0.03, 'max_depth': 2, 'n_estimators': 50}",
