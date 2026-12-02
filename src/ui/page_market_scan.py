@@ -1,6 +1,8 @@
 """MARKET SCAN 화면 (M01 시장 규모 / M02 성장률 / M03 장르별 매력도). 계산은 src/modules/market_scan.py 재사용."""
 from __future__ import annotations
 
+import html
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -32,6 +34,14 @@ def render() -> None:
     gr = ms.growth(size).loc[y0:y1]
     g_all, n_movies = ms.genre_table(summary, f"{y0}-01-01", f"{y1}-12-31")
     g = g_all[g_all.index.isin(sel_genres)] if sel_genres else g_all
+
+    st.subheader("Market Insights")
+    style.note("<br>".join(html.escape(text) for text in ms.market_insights(gr, g_all)))
+    st.caption(
+        f"관객 성장률 ±2% 이내는 정체로 분류합니다. 요약은 선택 기간 내 전체 장르를 비교하며, "
+        f"작품 수 {ms.MIN_GENRE_FILMS}편 미만인 장르는 우선순위 산정에서 제외합니다. "
+        "장르 선택은 아래 그래프와 표에 적용됩니다."
+    )
 
     # ---- M01 핵심 수치 ----
     st.subheader("시장 규모 (표본)")

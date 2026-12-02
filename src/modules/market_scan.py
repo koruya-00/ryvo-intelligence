@@ -20,6 +20,7 @@ from src.preprocessing.build_training import END, START
 SAMPLE_NOTE = "※ 분석 표본 = 일별 박스오피스 TOP10 합계 (전체 시장 규모 아님)"
 OFFICIAL = Path("data/external/official_yearly.csv")
 SUMMARY = Path("data/processed/movie_summary.csv")
+MIN_GENRE_FILMS = 20
 
 
 def load_daily() -> pd.DataFrame:
@@ -50,7 +51,9 @@ def growth(t: pd.DataFrame) -> pd.DataFrame:
     return g.round(1)
 
 
-def genre_table(summary: pd.DataFrame, open_from="2023-01-01", open_to="2025-12-31") -> pd.DataFrame:
+def genre_table(
+    summary: pd.DataFrame, open_from="2023-01-01", open_to="2025-12-31"
+) -> tuple[pd.DataFrame, int]:
     """M03: 장르별 작품 수·관객 수. 개봉일이 분석 기간 안인 영화만(재개봉/장기상영 제외)."""
     s = summary[(summary.openDt >= open_from) & (summary.openDt <= open_to)]
     g = s.groupby("genre").audi_acc_obs.agg(작품수="count", 총관객수="sum", 평균="mean", 중앙값="median")
@@ -60,16 +63,109 @@ def genre_table(summary: pd.DataFrame, open_from="2023-01-01", open_to="2025-12-
     return g.sort_values("총관객수", ascending=False).round(1), len(s)
 
 
+def market_insights(
+    growth_table: pd.DataFrame, genre_stats: pd.DataFrame
+) -> list[str]:
+    """기존 성장률·장르 집계표에서 시장 해석 문장 네 개를 만든다."""
+    comparable = growth_table.dropna(subset=["관객수_YoY(%)"]).sort_index()
+    if comparable.empty:
+        growth_text = "선택 기간에는 전년 비교 자료가 없어 표본 시장 성장 추세를 판단하기 어렵습니다."
+    else:
+        latest = comparable.iloc[-1]
+        year = comparable.index[-1]
+        audience_growth = float(latest["관객수_YoY(%)"])
+        if audience_growth > 2:
+            trend = "성장"
+        elif audience_growth < -2:
+            trend = "감소"
+        else:
+            trend = "정체"
+        growth_text = (
+            f"{year}년 TOP10 표본 관객 수는 전년 대비 "
+            f"{audience_growth:+.1f}%로 {trend} 추세"
+        )
+        sales_growth = latest.get("매출액_YoY(%)")
+        if pd.notna(sales_growth):
+            growth_text = (
+                f"{growth_text}이며, 표본 매출액은 "
+                f"{float(sales_growth):+.1f}%였습니다."
+            )
+        else:
+            growth_text = f"{growth_text}입니다."
+
+    if genre_stats.empty:
+        return [
+            growth_text,
+            "분석 기간에 장르별 관객 자료가 없어 수요 규모를 비교하기 어렵습니다.",
+            "작품당 관객 중앙값을 계산할 자료가 없어 장르별 흥행 실적 비교를 보류합니다.",
+            "장르 표본이 없어 우선 시장을 추천하지 않으며, 수집 표본은 굿즈·게임 수요를 뜻하지 않습니다.",
+        ]
+    reliable = genre_stats[
+        (genre_stats["작품수"] >= MIN_GENRE_FILMS)
+        & genre_stats["총관객수"].notna()
+        & genre_stats["중앙값"].notna()
+    ]
+    if reliable.empty:
+        return [
+            growth_text,
+            f"분석 기간에 작품 수 {MIN_GENRE_FILMS}편 이상인 장르가 없어 수요 규모를 비교하기 어렵습니다.",
+            "표본이 충분한 장르가 없어 작품당 관객 중앙값에 따른 흥행 실적 비교도 보류합니다.",
+            "소표본 장르를 우선 시장으로 추천하지 않으며, 모든 관객 수는 TOP10 관측 표본으로 굿즈·게임 수요를 뜻하지 않습니다.",
+        ]
+
+    scale_leader = reliable.sort_values("총관객수", ascending=False).iloc[0]
+    median_leader = reliable.sort_values("중앙값", ascending=False).iloc[0]
+    scale_name = str(scale_leader.name)
+    median_name = str(median_leader.name)
+    scale_text = (
+        f"작품 수 {MIN_GENRE_FILMS}편 이상 장르 중 누적 관객 규모 1위는 "
+        f"{scale_name}({scale_leader['총관객수']:,.0f}명·"
+        f"{int(scale_leader['작품수'])}편)이며, 작품당 관객 중앙값은 "
+        f"{scale_leader['중앙값']:,.0f}명입니다."
+    )
+    median_text = (
+        f"같은 기준에서 작품당 관객 중앙값 1위는 "
+        f"{median_name}({median_leader['중앙값']:,.0f}명·"
+        f"{int(median_leader['작품수'])}편, 누적 관객 "
+        f"{median_leader['총관객수']:,.0f}명)입니다."
+    )
+
+    ranks = reliable[["총관객수", "중앙값"]].rank(
+        ascending=False, method="min"
+    )
+    priority = reliable.loc[(ranks["총관객수"] + ranks["중앙값"]).idxmin()]
+    priority_name = str(priority.name)
+    if OFFICIAL.exists():
+        scope_note = (
+            "장르별 값은 TOP10 관측 표본이며 공식 전체 시장 통계와 구분해야 합니다."
+        )
+    else:
+        scope_note = (
+            "공식 전체 시장 통계는 확보되지 않았고, 이 표본만으로 굿즈·게임 수요를 단정할 수 없습니다."
+        )
+    priority_text = (
+        f"누적 관객 규모와 작품당 중앙값 순위를 함께 본 1차 검토 후보는 "
+        f"{priority_name}({priority['총관객수']:,.0f}명·"
+        f"{int(priority['작품수'])}편·중앙값 {priority['중앙값']:,.0f}명)입니다. "
+        f"{scope_note}"
+    )
+    return [growth_text, scale_text, median_text, priority_text]
+
+
 def main() -> None:
     daily = load_daily()
     t = market_size(daily)
+    growth_table = growth(t)
     print("[M01] 연도별 시장 규모 (표본)\n", SAMPLE_NOTE)
     print(t.to_string())
     print("\n[M02] 전년 대비 성장률 (표본 기준)\n", SAMPLE_NOTE)
-    print(growth(t).to_string())
+    print(growth_table.to_string())
     if not OFFICIAL.exists():
         print(f"\n(공식 전체 통계 미확보: 필요하면 {OFFICIAL} 에 year,audience,sales 를 넣으세요)")
     g, n = genre_table(pd.read_csv(SUMMARY, parse_dates=["openDt"]))
+    print("\n[Market Insights]")
+    for sentence in market_insights(growth_table, g):
+        print(f"- {sentence}")
     print(f"\n[M03] 장르별 시장 매력도 — 개봉 2023~2025, 표본 TOP10 진입작 {n}편")
     print("관객 수 = 표본에서 관측된 누적 관객(TOP10 이탈 시 과소 가능). 평균지수 1.0 = 전체 평균")
     print(g.to_string())
