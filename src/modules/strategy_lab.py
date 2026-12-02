@@ -58,16 +58,23 @@ def show_forecast(r: dict) -> None:
 
 
 # ---------------- S03 ----------------
-def model_report() -> pd.DataFrame:
-    """저장된 비교표(reports/model_comparison.csv)를 읽어 선정 모델의 성능과 한계를 보여 준다(재학습 없음)."""
+def load_model_report():
+    """저장된 비교표와 표본 규모를 반환(재학습 없음): (비교표, 선정 모델 행, 전체 표본, 테스트 표본)."""
     t = pd.read_csv("reports/model_comparison.csv")
     n = len(pd.read_csv("data/processed/training.csv"))
-    n_test = round(n * 0.2)
-    sel = t[t["선정"] == "★"].iloc[0]
+    return t, t[t["선정"] == "★"].iloc[0], n, round(n * 0.2)
+
+
+LIMITS = ["잠정 목표 R² 0.80 미달", "표본이 TOP10 진입 흥행작 위주라 소규모 영화에는 부적합",
+          "테스트 16편이라 성능 추정이 불안정", "큰 흥행작을 과소예측하는 경향"]
+
+
+def model_report() -> pd.DataFrame:
+    """선정 모델의 성능과 한계를 출력한다(재학습 없음)."""
+    t, sel, n, n_test = load_model_report()
     print(f"선정 모델: {sel['모델']} | 표본 {n}편 (학습 {n - n_test} / 테스트 {n_test}, 개봉일 기준 분할)")
     print(f"테스트 R²={sel['Test_R2']}  MAE={sel['Test_MAE']:,.0f}명  RMSE={sel['Test_RMSE']:,.0f}명  (학습 내부 CV R²={sel['CV_R2(학습내부)']})")
-    print("적용 한계: ① 잠정 목표 R² 0.80 미달 ② 표본이 TOP10 진입 흥행작 위주라 소규모 영화에는 부적합 "
-          "③ 테스트 16편이라 성능 추정이 불안정 ④ 큰 흥행작을 과소예측하는 경향")
+    print("적용 한계: " + " ".join(f"{'①②③④'[i]} {s}" for i, s in enumerate(LIMITS)))
     return t
 
 

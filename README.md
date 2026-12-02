@@ -1,18 +1,35 @@
 # RYVO Intelligence
-영화산업 시장조사 및 흥행 예측 CLI (MARKET SCAN · IP SCOUT · STRATEGY LAB). 현재: **STEP 01 — 프로젝트 기반 + KOBIS 수집기**.
+영화 IP 기반 사업 의사결정 지원 웹서비스 (Streamlit). 모듈: **MARKET SCAN · IP SCOUT · STRATEGY LAB** (12개 기능).
+데이터는 KOBIS(영화진흥위원회) Open API 기반이며, 일별 TOP10 수집 표본(2023-01~2026-01)을 분석합니다(전체 시장 아님).
 
-## 설치
+## 1. 설치 (Windows, Python 3.12 권장)
 ```
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env      # 후 .env 에 KOBIS_API_KEY 입력 (https://www.kobis.or.kr/kobisopenapi)
 ```
-## 수집 실행
+
+## 2. 데이터·모델 준비 (처음 1회, 저장소에는 데이터/모델 파일이 없습니다)
 ```
-.venv\Scripts\python.exe -m src.collectors.cli pilot
-.venv\Scripts\python.exe -m src.collectors.cli daily --start 20240222 --end 20240331
-.venv\Scripts\python.exe -m pytest -q
+copy .env.example .env          # .env 에 KOBIS_API_KEY=발급키 입력 (https://www.kobis.or.kr/kobisopenapi)
+.venv\Scripts\python.exe -m src.preprocessing.build_training --collect   # 일별 수집 + training.csv (약 20분, 캐시 재사용/중단 후 재개 가능)
+.venv\Scripts\python.exe -m src.preprocessing.build_summary              # 영화 상세 수집 + movie_summary.csv (약 15분)
+.venv\Scripts\python.exe train.py                                        # 모델 학습 → models/best_model.joblib, reports/
 ```
-## 구조
-`src/collectors/` 수집기 · `data/raw` 원본 JSON · `data/processed` CSV · `reports/` 리포트 · `docs/` 출처·기록.
-데이터는 KOBIS(영화진흥위원회) 공개 API 출처이며, 재배포 조건 확인 전까지 원본/CSV는 저장소에 포함하지 않습니다.
+필요한 파일이 없으면 웹 화면에서도 생성 명령을 안내합니다.
+
+## 3. 웹서비스 실행
+```
+.venv\Scripts\python.exe -m streamlit run app.py
+```
+브라우저에서 **http://localhost:8501** 접속 (로컬 전용). 종료는 터미널에서 Ctrl+C.
+
+## 4. 화면 구성
+- **MARKET SCAN**: 연도별 시장 규모(표본), 성장률, 장르별 매력도 (기간·장르 필터)
+- **IP SCOUT**: 영화 IP 분석(검색·프로필·일별 추이·지속성) / IP 확장 평가(PLAY·SHOP·EXPLORE) / 배급사 분석
+- **STRATEGY LAB**: 흥행 예측(8~30일차, 30일 총관객, 지속성) / 수익성 분석(손익분기점) / 모델 성능
+
+## 5. 기타
+- 테스트: `.venv\Scripts\python.exe -m pytest -q`
+- 구조: `app.py`(웹 진입점) · `src/ui/`(화면) · `src/modules/`(분석 로직) · `src/collectors/`(KOBIS 수집) · `src/preprocessing/`(전처리) · `train.py`(학습) · `docs/`(단계별 기록)
+- 모델 한계: 테스트 R² 0.50, 학습 78편(TOP10 진입 흥행작 위주). 극장 관객 수를 굿즈/게임 이용자 수로 환산하지 않습니다.
+- API 키(.env), 수집 데이터(data/), 모델 파일(models/*.joblib)은 재배포 조건 미확인으로 저장소에 포함하지 않습니다.
