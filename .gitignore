@@ -9,5 +9,6 @@ data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 models/*.joblib
+!models/best_model.joblib
 .vscode/
 data/external/
