@@ -2,11 +2,13 @@
 계산은 src/modules/ip_scout.py 재사용."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.modules import ip_scout as ip
+from src.modules import ip_scout as ip, strategy_lab as sl
 from src.ui import reports, style
 from src.ui.data import REQUIRED, get_daily, get_distributors, get_summary, kobis_info, pw, kobis_lookup
 
@@ -68,6 +70,55 @@ def movie_tab() -> None:
     fig.update_layout(title="일별 관객 수 (명, 개봉 후 경과일 기준, TOP10 진입일만)", xaxis_title="개봉 N일차", yaxis_title="명")
     st.plotly_chart(style.style_fig(fig), width="stretch")
 
+    st.subheader("30일 흥행 전망")
+    style.note(
+        "첫 7일 실적을 바탕으로 한 전망은 <b>콘텐츠 공개 시기를 판단하는 보조 지표</b>입니다. "
+        "실제 소비자 수요나 사업 성공 확률을 뜻하지 않습니다."
+    )
+    forecast_result = None
+    forecast_reason = None
+    try:
+        features = sl.features_from_first7(g, row)
+    except ValueError as exc:
+        forecast_reason = str(exc)
+    else:
+        if pd.isna(features["showTm"]) or features["showTm"] <= 0:
+            forecast_reason = "상영시간 정보가 없어 예측 입력을 만들 수 없습니다."
+        elif any(pd.isna(value) for value in features.values()):
+            forecast_reason = "첫 7일 실적 또는 기본정보에 결측이 있어 예측할 수 없습니다."
+        elif not Path("models/best_model.joblib").exists():
+            forecast_reason = "저장된 예측 모델 파일이 없어 예측할 수 없습니다."
+        else:
+            forecast_result = sl.forecast(features)
+
+    if forecast_result is None:
+        st.info(f"30일 흥행 전망을 계산할 수 없습니다: {forecast_reason}")
+    else:
+        forecast_cols = st.columns(3)
+        with forecast_cols[0]:
+            style.card(
+                "8~30일차 추가 예상 관객",
+                style.people(forecast_result["extra_8_30_pred"]),
+                "모델 예측",
+                accent=True,
+            )
+        with forecast_cols[1]:
+            style.card(
+                "30일 예상 총관객",
+                style.people(forecast_result["total_30d_pred"]),
+                "첫 7일 실제 + 8~30일차 예상",
+                accent=True,
+            )
+        with forecast_cols[2]:
+            ratio = forecast_result["sustain_ratio"]
+            ratio_text = f"{ratio:.2f}배" if pd.notna(ratio) else "계산 불가"
+            ratio_detail = (
+                "향후 23일 일평균 ÷ 첫 7일 일평균"
+                if pd.notna(ratio)
+                else "첫 7일 일평균이 0명"
+            )
+            style.card("흥행 지속성 비율", ratio_text, ratio_detail)
+
     pr = ip.persistence(daily, row.movieCd)
     wk = pr["주차별"]
     st.subheader("흥행 지속성")
@@ -80,7 +131,18 @@ def movie_tab() -> None:
         d = pr["1→7일차 감소율"]
         st.caption(f"1→7일차 감소율: {d if not isinstance(d, float) else f'{d:.3f}'}  (음수면 7일차가 1일차보다 많음 — 주말 효과 등)")
         st.caption(pr["관측"])
-    reports.download("현재 분석 리포트 (Markdown)", reports.movie_report(p, wk, pr["1→7일차 감소율"]), f"ryvo_ip_{row.movieCd}.md", "dl_ip_movie")
+    reports.download(
+        "현재 분석 리포트 (Markdown)",
+        reports.movie_report(
+            p,
+            wk,
+            pr["1→7일차 감소율"],
+            forecast_result,
+            forecast_reason,
+        ),
+        f"ryvo_ip_{row.movieCd}.md",
+        "dl_ip_movie",
+    )
 
 
 def not_in_scope(name: str) -> None:

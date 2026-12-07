@@ -65,7 +65,13 @@ def market_report(y0, y1, sel_genres, sz, gr, g, n_movies) -> str:
 
 
 # ---------------------------------------------------------------- IP SCOUT
-def movie_report(p: dict, wk: pd.DataFrame, decay) -> str:
+def movie_report(
+    p: dict,
+    wk: pd.DataFrame,
+    decay,
+    outlook: dict | None = None,
+    outlook_reason: str | None = None,
+) -> str:
     ins = []
     if len(wk) >= 2:
         first, last = wk.일평균관객.iloc[0], wk.일평균관객.iloc[-1]
@@ -76,9 +82,29 @@ def movie_report(p: dict, wk: pd.DataFrame, decay) -> str:
     if isinstance(decay, float):
         ins.append(f"1→7일차 감소율은 {decay:.3f}입니다" + (" (음수는 7일차가 1일차보다 많다는 뜻으로 주말 효과일 수 있음)." if decay < 0 else "."))
     numbers = [(k, str(p[k])) for k in ["영화코드", "개봉일", "장르", "상영시간(분)", "배급사", "확보 누적 관객(명)", "확보 누적 매출(원)", "관측일수"]]
+    if outlook is None:
+        forecast_section = (
+            "## 30일 흥행 전망\n"
+            f"예측할 수 없습니다: {outlook_reason or '첫 7일 실적을 확인할 수 없습니다.'}\n\n"
+        )
+    else:
+        ratio = outlook["sustain_ratio"]
+        ratio_text = (
+            f"{ratio:.2f}배"
+            if pd.notna(ratio)
+            else "계산 불가 (첫 7일 평균 관객 0명)"
+        )
+        forecast_section = (
+            "## 30일 흥행 전망\n"
+            f"- **8~30일차 추가 예상 관객**: {outlook['extra_8_30_pred']:,.0f}명\n"
+            f"- **30일 예상 총관객**: {outlook['total_30d_pred']:,.0f}명\n"
+            f"- **흥행 지속성 비율**: {ratio_text}\n\n"
+            "이 전망은 콘텐츠 공개 시기를 판단하기 위한 보조 지표이며, "
+            "실제 소비자 수요나 사업 성공 확률을 뜻하지 않습니다.\n\n"
+        )
     return _doc("IP SCOUT — 영화 IP 분석", p["영화명"], f"개봉일 {p['개봉일']} ~ 마지막 관측일 {p['마지막 관측일']} (TOP10 진입일만)",
                 numbers, ins, ["관객·매출은 TOP10 진입일만 관측되며 이후 값은 0이 아니라 미확보입니다.", "확보 누적 값은 최종 누적보다 작을 수 있습니다."],
-                "## 주차별 일평균 관객\n" + md_table(wk.rename_axis("주차")) + "\n")
+                forecast_section + "## 주차별 일평균 관객\n" + md_table(wk.rename_axis("주차")) + "\n")
 
 
 def expand_report(title: str, r: dict) -> str:
