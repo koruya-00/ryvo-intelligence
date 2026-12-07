@@ -141,15 +141,54 @@ def make_pipeline(
     )
 
 
-def evaluate_candidate(name: str, frame: pd.DataFrame) -> dict:
+def fold_training_median_total_ratio(train: pd.DataFrame) -> float:
+    """한 fold의 학습 영화에서 30일 총관객/첫 7일 관객 중앙값을 계산한다."""
+    first7 = train["first7_audi_sum"].to_numpy(dtype=float)
+    extra = train["y_audi_8_30"].to_numpy(dtype=float)
+    if not np.isfinite(first7).all() or not np.isfinite(extra).all() or (first7 <= 0).any():
+        raise ValueError("기준선 계산을 위해 학습 영화의 첫 7일 관객은 양수여야 합니다.")
+    return float(np.median((first7 + extra) / first7))
+
+
+def evaluate_total_30d(oof_predictions: pd.DataFrame) -> pd.DataFrame:
+    """같은 OOF 예측으로 30일 총관객 모델과 fold별 중앙비율 기준선을 비교한다."""
+    first7 = oof_predictions["first7_audi_sum"].to_numpy(dtype=float)
+    actual_total = first7 + oof_predictions["actual_8_30"].to_numpy(dtype=float)
+    model_total = first7 + oof_predictions["predicted_8_30"].to_numpy(dtype=float)
+    baseline_total = (
+        first7
+        * oof_predictions["fold_training_median_ratio"].to_numpy(dtype=float)
+    )
+    rows = []
+    for label, predictions in (
+        ("선정 모델", model_total),
+        ("fold별 중앙비율 기준선", baseline_total),
+    ):
+        metrics = evaluate_regression(actual_total, predictions)
+        rows.append(
+            {
+                "평가 방식": label,
+                "R2": metrics["R2"],
+                "MAE": metrics["MAE"],
+                "RMSE": metrics["RMSE"],
+                "평가 영화 수": len(oof_predictions),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def evaluate_candidate(
+    name: str, frame: pd.DataFrame, include_oof: bool = False
+) -> dict:
     """중첩된 시간순 교차검증으로 후보 모델의 성능을 평가한다."""
     spec = MODEL_SPECS[name]
     features = spec["features"]
     actual, predicted, fold_params = [], [], []
+    oof_folds = []
 
-    for train_idx, valid_idx in time_series_splits(
+    for fold_number, (train_idx, valid_idx) in enumerate(time_series_splits(
         frame, OUTER_SPLITS, OUTER_TEST_DATES
-    ):
+    )):
         train = frame.iloc[train_idx].reset_index(drop=True)
         valid = frame.iloc[valid_idx]
         estimator = make_pipeline(spec["model"], features)
@@ -171,19 +210,38 @@ def evaluate_candidate(name: str, frame: pd.DataFrame) -> dict:
             estimator = search.best_estimator_
             fold_params.append(search.best_params_)
 
-        actual.extend(valid["y_audi_8_30"].tolist())
-        predicted.extend(
-            np.clip(estimator.predict(valid[features]), 0, None).tolist()
+        fold_predictions = np.clip(
+            estimator.predict(valid[features]), 0, None
         )
+        actual.extend(valid["y_audi_8_30"].tolist())
+        predicted.extend(fold_predictions.tolist())
+        if include_oof:
+            oof_folds.append(
+                pd.DataFrame(
+                    {
+                        "fold": fold_number,
+                        "first7_audi_sum": valid["first7_audi_sum"].to_numpy(),
+                        "actual_8_30": valid["y_audi_8_30"].to_numpy(),
+                        "predicted_8_30": fold_predictions,
+                        "fold_training_median_ratio": (
+                            fold_training_median_total_ratio(train)
+                        ),
+                    },
+                    index=valid.index,
+                )
+            )
 
     metrics = evaluate_regression(actual, predicted)
-    return {
+    result = {
         "모델": name,
         "CV_R2(시간순)": metrics["R2"],
         "CV_MAE": metrics["MAE"],
         "CV_RMSE": metrics["RMSE"],
         "best_params": json.dumps(fold_params, ensure_ascii=False),
     }
+    if include_oof:
+        result["oof_predictions"] = pd.concat(oof_folds).sort_index()
+    return result
 
 
 def fit_selected_model(name: str, frame: pd.DataFrame):
@@ -225,7 +283,14 @@ def main():
         " — 이번 튜닝과 평가에 사용하지 않음"
     )
 
-    rows = [evaluate_candidate(name, development) for name in MODEL_SPECS]
+    candidate_results = [
+        evaluate_candidate(name, development, include_oof=True)
+        for name in MODEL_SPECS
+    ]
+    rows = [
+        {key: value for key, value in result.items() if key != "oof_predictions"}
+        for result in candidate_results
+    ]
     table = pd.DataFrame(rows)
     baseline_score = table.loc[
         table["모델"] == RIDGE_OLD_NAME, "CV_R2(시간순)"
@@ -247,6 +312,18 @@ def main():
     )
     print(table.drop(columns="best_params").to_string(index=False))
     print("선정 모델:", best_name)
+
+    selected_result = next(
+        result for result in candidate_results if result["모델"] == best_name
+    )
+    total_30d = evaluate_total_30d(selected_result["oof_predictions"])
+    total_30d.to_csv(
+        "reports/total_30d_evaluation.csv",
+        index=False,
+        encoding="utf-8-sig",
+    )
+    print("\n30일 총관객 교차검증 성능:")
+    print(total_30d.to_string(index=False))
 
     best = fit_selected_model(best_name, development)
     joblib.dump(best, "models/best_model.joblib")

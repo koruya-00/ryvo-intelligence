@@ -252,7 +252,7 @@ def model_tab() -> None:
     with k[0]:
         style.card("선정 모델", str(sel["모델"]), "시간순 교차검증 기준 선정")
     with k[1]:
-        style.card("시간순 CV R²", f"{sel['CV_R2(시간순)']:.2f}", "잠정 목표 0.80", accent=True)
+        style.card("8~30일차 CV R²", f"{sel['CV_R2(시간순)']:.2f}", "잠정 목표 0.80", accent=True)
     with k[2]:
         style.card("시간순 CV MAE", f"{sel['CV_MAE']:,.0f}명", "평균 절대 오차")
     with k[3]:
@@ -261,7 +261,7 @@ def model_tab() -> None:
     style.note(
         f"<b>학습 데이터:</b> 실제 영화 {n}편 "
         f"(교차검증 개발 표본 {n - n_test}편 · 기존 홀드아웃 {n_test}편은 이번 평가에서 제외). "
-        "정답 = 개봉 8~30일차 추가 관객 수."
+        "위 R²·MAE·RMSE의 정답은 개봉 8~30일차 추가 관객 수입니다."
     )
     st.subheader("알고리즘별 성능 비교")
     show_t = t.drop(columns=["best_params"], errors="ignore").fillna({"선정": ""}).rename(columns={"선정": "선정 여부"})
@@ -276,6 +276,27 @@ def model_tab() -> None:
     st.caption(
         "같은 개봉일 영화는 같은 시간순 fold에 포함됩니다. "
         "기존 최종 홀드아웃은 이번 모델 선택·튜닝·평가에 사용하지 않았습니다."
+    )
+    st.subheader("30일 총관객 기준 평가")
+    total_evaluation_path = Path("reports/total_30d_evaluation.csv")
+    if total_evaluation_path.exists():
+        total_evaluation = pd.read_csv(total_evaluation_path)
+        total_display = total_evaluation.rename(
+            columns={
+                "평가 방식": "평가 기준",
+                "R2": "R²",
+                "MAE": "MAE(명)",
+                "RMSE": "RMSE(명)",
+                "평가 영화 수": "검증 영화 수",
+            }
+        ).round({"R²": 3, "MAE(명)": 0, "RMSE(명)": 0})
+        st.dataframe(total_display, width="stretch", hide_index=True)
+    else:
+        st.info("30일 총관객 평가 파일이 없습니다. `python train.py`로 평가 결과를 생성하세요.")
+    style.note(
+        "30일 총관객에는 모델 입력으로 이미 알려진 첫 7일 실제 관객이 포함되어 점수가 높아질 수 있습니다. "
+        "따라서 같은 검증 영화의 fold별 중앙비율 기준선과 비교해 해석해야 하며, "
+        "위의 기존 8~30일차 추가 관객 CV R²도 함께 확인하세요."
     )
     st.subheader("적용 한계")
     for s in sl.LIMITS:
