@@ -30,15 +30,6 @@ def render() -> None:
 
 
 # ---------------------------------------------------------------- 흥행 예측
-@st.cache_data
-def predictable_movies() -> pd.DataFrame:
-    """개봉 2023년 이후 영화 중 1~7일차가 모두 관측된 영화(예측 입력을 만들 수 있는 영화)."""
-    s, d = get_summary(), get_daily()
-    cnt = d[d.day_index.between(1, 7)].groupby("movieCd").day_index.nunique()
-    ok = s[(s.openDt >= "2023-01-01") & s.movieCd.map(cnt).fillna(0).eq(7)]
-    return ok.sort_values("openDt", ascending=False)
-
-
 def actual_8_30(daily: pd.DataFrame, cd: str):
     g = daily[(daily.movieCd == cd) & daily.day_index.between(8, 30)].drop_duplicates("day_index")
     return float(g.audiCnt.sum()) if len(g) == 23 else None  # 23일 모두 관측된 경우만 실제값 제공
@@ -49,7 +40,7 @@ def predict_tab() -> None:
         return
     mode = pw("radio", "입력 방식", "pr_mode", "기존 영화 선택", options=["기존 영화 선택", "직접 입력"], horizontal=True)
     if mode == "기존 영화 선택":
-        movies = predictable_movies()
+        movies = sl.predictable_movies(get_summary(), get_daily())
         names = {f"{r.movieNm}  ({r.openDt.date()})  {r.movieCd}": r.movieCd for r in movies.itertuples()}
         default = next((k for k in names if k.startswith("웡카")), None)  # 기본 선택: 웡카
         label = pw("selectbox", f"영화 선택 — 1~7일차 실적이 확보된 {len(names)}편", "pr_movie", default, options=list(names))

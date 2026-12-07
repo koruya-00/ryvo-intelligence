@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import html
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.modules import market_scan as ms
+from src.modules import market_scan as ms, strategy_lab as sl
 from src.ui import reports, style
 from src.ui.data import REQUIRED, get_daily, get_genres, get_summary, pw
 
@@ -42,6 +43,85 @@ def render() -> None:
         f"작품 수 {ms.MIN_GENRE_FILMS}편 미만인 장르는 우선순위 산정에서 제외합니다. "
         "장르 선택은 아래 그래프와 표에 적용됩니다."
     )
+
+    st.subheader("장르 내 예상 흥행 위치")
+    model_path = Path("models/best_model.joblib")
+    training_path = Path("data/processed/training.csv")
+    if not model_path.exists() or not training_path.exists():
+        missing_files = [
+            str(path) for path in (model_path, training_path) if not path.exists()
+        ]
+        st.info(
+            "예측 모델 또는 학습 데이터가 없어 장르 비교를 표시하지 않습니다. "
+            f"기존 MARKET SCAN 분석은 계속 이용할 수 있습니다. 누락 파일: {', '.join(missing_files)}"
+        )
+    else:
+        predictable = sl.predictable_movies(summary, daily)
+        if predictable.empty:
+            st.info("첫 7일 실적이 모두 확보된 영화가 없어 예측할 수 없습니다.")
+        else:
+            movie_options = {
+                f"{row.movieNm} ({row.openDt.date()}) {row.movieCd}": row.movieCd
+                for row in predictable.itertuples()
+            }
+            default_movie = next(
+                (label for label in movie_options if label.startswith("웡카")),
+                next(iter(movie_options)),
+            )
+            selected = pw(
+                "selectbox",
+                "영화 선택 — 첫 7일 실적 확보",
+                "ms_pred_movie",
+                default_movie,
+                options=list(movie_options),
+            )
+            movie = predictable[
+                predictable.movieCd.astype(str) == str(movie_options[selected])
+            ].iloc[0]
+            movie_daily = daily[daily.movieCd.astype(str) == str(movie.movieCd)]
+            features = sl.features_from_first7(movie_daily, movie)
+            prediction = sl.forecast(features)
+            training = pd.read_csv(training_path, dtype={"movieCd": str})
+            position = ms.genre_expected_position(
+                training,
+                str(movie.movieCd),
+                str(movie.genre),
+                prediction["total_30d_pred"],
+            )
+
+            results = st.columns(3)
+            with results[0]:
+                style.card(
+                    "30일 예상 총관객",
+                    style.people(position["예상 30일 총관객"]),
+                    "첫 7일 실적 + 모델 예측",
+                    accent=True,
+                )
+            with results[1]:
+                style.card(
+                    "같은 장르 비교 작품",
+                    f"{position['비교 편수']}편",
+                    "선택한 영화는 제외",
+                )
+            with results[2]:
+                median = position["장르 30일 실제 관객 중앙값"]
+                style.card(
+                    "장르 실제 30일 관객 중앙값",
+                    style.people(median) if median is not None else "표본 부족",
+                    "비교 가능 작품 5편 이상 필요",
+                )
+            if median is None:
+                st.info(
+                    f"{position['비교 장르']} 장르의 비교 대상이 {position['비교 편수']}편으로 "
+                    f"5편 미만이어서 흥행 위치 결론을 내리지 않습니다."
+                )
+            else:
+                st.markdown(f"**비교 결과:** {position['비교 결과']}")
+            style.note(
+                "비교 대상은 training.csv에 포함된, TOP10에서 개봉 후 30일 모두 관측된 흥행작 표본입니다. "
+                "각 영화의 실제 30일 관객(first7_audi_sum + y_audi_8_30) 중앙값과 비교하며, "
+                "선택한 영화는 비교에서 제외합니다. 전체 개봉작을 대표하는 통계가 아닙니다."
+            )
 
     report = reports.market_report(y0, y1, sel_genres, sz, gr, g, n_movies)
 

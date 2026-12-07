@@ -24,6 +24,19 @@ FUTURE_DAYS = 23  # 8~30일차
 
 
 # ---------------- S01 / S02 ----------------
+def predictable_movies(summary: pd.DataFrame, daily: pd.DataFrame) -> pd.DataFrame:
+    """개봉 2023년 이후 영화 중 1~7일차가 모두 관측된 영화 목록을 만든다."""
+    first_week = daily[daily.day_index.between(1, 7)].copy()
+    first_week["movieCd"] = first_week.movieCd.astype(str)
+    counts = first_week.drop_duplicates(["movieCd", "day_index"]).groupby("movieCd").day_index.nunique()
+    codes = summary.movieCd.astype(str)
+    predictable = summary[
+        (summary.openDt >= "2023-01-01")
+        & codes.map(counts).fillna(0).eq(7)
+    ]
+    return predictable.sort_values("openDt", ascending=False)
+
+
 def features_from_first7(g: pd.DataFrame, info: pd.Series) -> dict:
     """영화의 1~7일차 일별 데이터(g) + 상세정보(info) → 모델 입력 10개. 1~7일차가 모두 있어야 한다."""
     g = g.drop_duplicates("day_index").set_index("day_index").sort_index()

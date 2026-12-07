@@ -21,6 +21,7 @@ SAMPLE_NOTE = "※ 분석 표본 = 일별 박스오피스 TOP10 합계 (전체 �
 OFFICIAL = Path("data/external/official_yearly.csv")
 SUMMARY = Path("data/processed/movie_summary.csv")
 MIN_GENRE_FILMS = 20
+MIN_GENRE_COMPARISONS = 5
 
 
 def load_daily() -> pd.DataFrame:
@@ -150,6 +151,51 @@ def market_insights(
         f"{scope_note}"
     )
     return [growth_text, scale_text, median_text, priority_text]
+
+
+def genre_expected_position(
+    training: pd.DataFrame,
+    movie_cd: str,
+    genre: str,
+    predicted_total: float,
+) -> dict:
+    """예상 30일 관객을 같은 장르 학습 영화들의 실제 중앙값과 비교한다."""
+    required = {"movieCd", "genre", "first7_audi_sum", "y_audi_8_30"}
+    missing = required - set(training.columns)
+    if missing:
+        raise ValueError(f"학습 데이터에 필요한 열이 없습니다: {sorted(missing)}")
+
+    sample = training[training.genre == genre].drop_duplicates("movieCd").copy()
+    sample = sample[sample.movieCd.astype(str) != str(movie_cd)]
+    sample["actual_30d"] = (
+        pd.to_numeric(sample.first7_audi_sum, errors="coerce")
+        + pd.to_numeric(sample.y_audi_8_30, errors="coerce")
+    )
+    sample = sample.dropna(subset=["actual_30d"])
+    count = len(sample)
+    median = (
+        float(sample.actual_30d.median())
+        if count >= MIN_GENRE_COMPARISONS
+        else None
+    )
+    if median is None:
+        conclusion = "표본 부족"
+    elif median == 0 and predicted_total > median:
+        conclusion = "같은 장르 비교 표본의 중앙값보다 높습니다."
+    elif predicted_total > median:
+        conclusion = f"같은 장르 비교 표본의 중앙값보다 {((predicted_total / median) - 1) * 100:.1f}% 높습니다."
+    elif predicted_total < median:
+        conclusion = f"같은 장르 비교 표본의 중앙값보다 {(1 - (predicted_total / median)) * 100:.1f}% 낮습니다."
+    else:
+        conclusion = "같은 장르 비교 표본의 중앙값과 같습니다."
+
+    return {
+        "비교 장르": genre,
+        "비교 편수": count,
+        "예상 30일 총관객": float(predicted_total),
+        "장르 30일 실제 관객 중앙값": median,
+        "비교 결과": conclusion,
+    }
 
 
 def main() -> None:
