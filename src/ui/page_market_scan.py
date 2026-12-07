@@ -45,6 +45,10 @@ def render() -> None:
     )
 
     st.subheader("장르 내 예상 흥행 위치")
+    st.caption(
+        "첫 7일 실적이 확보되고 상영시간이 확인된 영화만 선택 목록에 표시합니다. "
+        "상영시간 결측 또는 0 이하 영화는 임의 보정하지 않고 제외합니다."
+    )
     model_path = Path("models/best_model.joblib")
     training_path = Path("data/processed/training.csv")
     if not model_path.exists() or not training_path.exists():
@@ -120,7 +124,8 @@ def render() -> None:
             style.note(
                 "비교 대상은 training.csv에 포함된, TOP10에서 개봉 후 30일 모두 관측된 흥행작 표본입니다. "
                 "각 영화의 실제 30일 관객(first7_audi_sum + y_audi_8_30) 중앙값과 비교하며, "
-                "선택한 영화는 비교에서 제외합니다. 전체 개봉작을 대표하는 통계가 아닙니다."
+                "선택한 영화는 비교에서 제외합니다. 전체 개봉작을 대표하는 통계가 아닙니다. "
+                "선택한 영화가 모델 학습 데이터에 포함됐을 수 있으므로, 이 결과를 해당 영화의 예측 정확도로 해석하면 안 됩니다."
             )
 
     report = reports.market_report(y0, y1, sel_genres, sz, gr, g, n_movies)

@@ -80,17 +80,30 @@ def test_genre_expected_position_does_not_conclude_with_fewer_than_five_comparis
     assert result["비교 결과"] == "표본 부족"
 
 
-def test_predictable_movies_is_shared_and_requires_all_first_seven_days():
+def test_predictable_movies_requires_first_week_and_positive_showtime():
     summary = pd.DataFrame(
         {
-            "movieCd": ["complete", "missing", "old"],
-            "openDt": pd.to_datetime(["2024-01-01", "2024-02-01", "2022-12-31"]),
+            "movieCd": ["complete", "incomplete", "missing_runtime", "zero_runtime", "old"],
+            "openDt": pd.to_datetime(
+                ["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01", "2022-12-31"]
+            ),
+            "showTm": [100, 110, float("nan"), 0, 120],
         }
     )
     daily = pd.DataFrame(
         {
-            "movieCd": ["complete"] * 7 + ["missing"] * 6 + ["old"] * 7,
-            "day_index": list(range(1, 8)) + list(range(1, 7)) + list(range(1, 8)),
+            "movieCd": (
+                ["complete"] * 7
+                + ["incomplete"] * 6
+                + ["missing_runtime"] * 7
+                + ["zero_runtime"] * 7
+                + ["old"] * 7
+            ),
+            "day_index": (
+                list(range(1, 8))
+                + list(range(1, 7))
+                + list(range(1, 8)) * 3
+            ),
         }
     )
 
