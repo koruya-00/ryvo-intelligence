@@ -1,5 +1,5 @@
 import pytest
-from src.modules.strategy_lab import calc_breakeven
+from src.modules.strategy_lab import breakeven_audience_ratio, calc_breakeven
 
 
 def test_breakeven_ceil():
@@ -23,3 +23,10 @@ def test_zero_revenue_margin():
 def test_negative_rejected():
     with pytest.raises(ValueError):
         calc_breakeven(-1, 0, 100, 50, 1)
+
+
+def test_breakeven_audience_ratio_requires_reachable_breakeven_and_positive_forecast():
+    assert breakeven_audience_ratio(539, 2_000_000) == pytest.approx(0.02695)
+    assert breakeven_audience_ratio("달성 불가", 2_000_000) is None
+    assert breakeven_audience_ratio(539, 0) is None
+    assert breakeven_audience_ratio(539, float("nan")) is None

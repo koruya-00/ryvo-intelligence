@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -153,6 +154,76 @@ def profit_tab() -> None:
         style.card("예상 매출액", style.won(r["예상 매출액"]), f"{price:,.0f}원 × {qty:,.0f}")
     with k[1]:
         style.card("예상 총비용", style.won(r["예상 총비용"]), "총고정비 + 변동비 × 수량")
+    st.subheader("흥행 예측 참고")
+    use_forecast = pw(
+        "checkbox",
+        "영화를 선택해 30일 예상 총관객 참고값 보기",
+        "pf_use_forecast",
+        False,
+    )
+    style.note(
+        "손익분기에 필요한 관객 대비 비율은 손익분기점 수량 ÷ 30일 예상 총관객입니다. "
+        "<b>필요 조건을 보여주는 값이며 구매 전환율 예측이 아닙니다.</b> "
+        "예상 판매량·계약 수는 별도 입력이며 관객 수를 자동으로 입력하지 않습니다."
+    )
+    if use_forecast:
+        if not Path("models/best_model.joblib").exists():
+            st.info("저장된 예측 모델 파일이 없어 흥행 예측 참고값을 표시할 수 없습니다.")
+        else:
+            movies = sl.predictable_movies(get_summary(), get_daily())
+            if movies.empty:
+                st.info("첫 7일 실적과 상영시간이 확인된 영화가 없어 예측할 수 없습니다.")
+            else:
+                movie_options = {
+                    f"{row.movieNm} ({row.openDt.date()}) {row.movieCd}": row.movieCd
+                    for row in movies.itertuples()
+                }
+                default_movie = next(
+                    (label for label in movie_options if label.startswith("웡카")),
+                    next(iter(movie_options)),
+                )
+                selected = pw(
+                    "selectbox",
+                    "참고할 영화 선택",
+                    "pf_movie",
+                    default_movie,
+                    options=list(movie_options),
+                )
+                movie = movies[
+                    movies.movieCd.astype(str) == str(movie_options[selected])
+                ].iloc[0]
+                daily = get_daily()
+                movie_daily = daily[
+                    daily.movieCd.astype(str) == str(movie.movieCd)
+                ]
+                features = sl.features_from_first7(movie_daily, movie)
+                forecast = sl.forecast(features)
+                predicted_total = forecast["total_30d_pred"]
+                audience_ratio = sl.breakeven_audience_ratio(bep, predicted_total)
+
+                forecast_cols = st.columns(2)
+                with forecast_cols[0]:
+                    style.card(
+                        "선택 영화의 30일 예상 총관객",
+                        style.people(predicted_total),
+                        "첫 7일 실적 + 모델 예측 참고값",
+                        accent=True,
+                    )
+                with forecast_cols[1]:
+                    ratio_text = (
+                        f"{audience_ratio:,.4f}%"
+                        if audience_ratio is not None
+                        else "계산 불가"
+                    )
+                    style.card(
+                        "손익분기에 필요한 관객 대비 비율(%)",
+                        ratio_text,
+                        "손익분기점 수량 ÷ 예상 총관객",
+                    )
+                if not isinstance(bep, int):
+                    st.info("손익분기점에 도달할 수 없어 관객 대비 비율을 계산하지 않습니다.")
+                elif not math.isfinite(predicted_total) or predicted_total <= 0:
+                    st.info("예상 총관객이 0 이하라 관객 대비 비율을 계산하지 않습니다.")
     if not isinstance(bep, int):
         style.note("단위당 공헌이익이 0 이하라 <b>손익분기점에 도달할 수 없습니다</b>. 단가를 높이거나 변동비를 낮추세요.", warn=True)
     elif qty < bep:

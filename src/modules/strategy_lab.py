@@ -139,6 +139,20 @@ def calc_breakeven(fixed_cost: float, license_cost: float, unit_price: float,
             "이익률(%)": round(profit / revenue * 100, 2) if revenue > 0 else "매출 0 — 계산 불가"}
 
 
+def breakeven_audience_ratio(
+    breakeven_qty: int | str, predicted_total: float
+) -> float | None:
+    """손익분기 수량을 예상 관객으로 나눈 참고 비율(%)을 계산한다."""
+    if (
+        not isinstance(breakeven_qty, int)
+        or isinstance(breakeven_qty, bool)
+        or not math.isfinite(predicted_total)
+        or predicted_total <= 0
+    ):
+        return None
+    return breakeven_qty / predicted_total * 100
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
